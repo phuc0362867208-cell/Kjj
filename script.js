@@ -587,14 +587,12 @@ function buildFontZip() {
     var p = fetch(cssUrl)
       .then(function(r) { return r.text(); })
       .then(function(css) {
-        var match = css.match(/src:\s*url\(([^)]+)\)\s*format\(['"]?([^'")\s]+)/);
+        var match = css.match(/src:\s*url\(([^)]+)\)/);
         if (!match) throw new Error('Không tìm thấy URL font trong CSS');
         var fontUrl = match[1];
-        var fmt = match[2]; // woff2, truetype, etc.
         return fetch(fontUrl).then(function(r) { return r.arrayBuffer(); }).then(function(buf) {
-          // Keep original extension for MT Manager compatibility
-          var newExt = (fmt === 'truetype' || fmt === 'opentype') ? (fmt === 'opentype' ? 'otf' : 'ttf') : 'woff2';
-          var outName = fname.replace(/\.[^.]+$/, '.' + newExt);
+          // Giữ nguyên tên file gốc để Replace trong MT Manager khớp
+          var outName = fname;
           filesToZip.push({ name: outName, originalPath: f.path, buf: buf, selected: selected });
         });
       });
