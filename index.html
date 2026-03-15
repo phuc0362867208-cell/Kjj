@@ -56,7 +56,35 @@
     <!-- FONT ANALYSIS -->
     <div class="section-title" style="margin-top:28px">🔤 Phân tích Font chữ</div>
     <div id="font-section">
-      <div class="no-action" id="font-loading-msg">Đang tìm font...</div>
+      <div class="no-action">Đang tìm font...</div>
+    </div>
+
+    <!-- FONT BUILDER -->
+    <div id="font-builder-section" class="hidden">
+      <div class="builder-header">
+        <div>
+          <div class="builder-title">🎨 Bộ Font Thay Thế</div>
+          <div class="builder-sub">Chọn font mới cho từng file — bấm "Tải ZIP" để lấy file về, dán vào MT Manager là xong</div>
+        </div>
+      </div>
+      <div id="font-mappings"></div>
+      <div class="font-gallery-title">Chọn font từ bộ sưu tập:</div>
+      <div id="font-gallery"></div>
+      <div class="build-bar">
+        <div class="build-info" id="build-info">Chưa chọn font nào</div>
+        <button class="build-btn" id="build-btn" onclick="buildFontZip()" disabled>
+          📦 Tải ZIP thay thế
+        </button>
+      </div>
+      <div class="build-note">
+        💡 Sau khi tải ZIP: Giải nén → Mở MT Manager → Vào thư mục font trong APK → Replace từng file → Save → Sign APK
+      </div>
+    </div>
+
+    <!-- IMAGE SCANNER -->
+    <div class="section-title" style="margin-top:32px">🖼️ Quét Ảnh Có Thể Thay Thế</div>
+    <div id="image-scanner-section">
+      <div class="no-action">Đang quét ảnh...</div>
     </div>
 
     <!-- STEP GUIDE -->

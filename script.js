@@ -45,6 +45,12 @@ function resetApp() {
   analysisData = {};
   origSize = 0;
   fontPreviewCounter = 0;
+  fontSelections = {};
+  activeFontTarget = null;
+  Object.values(imgBlobUrls || {}).forEach(function(u) { try { URL.revokeObjectURL(u); } catch(e){} });
+  imgBlobUrls = {};
+  imgCurrentFilter = 'all';
+  imgCurrentPage = 1;
 }
 
 // ---- ANALYZE ----
@@ -58,9 +64,11 @@ function analyzeAPK(buffer, fileName) {
     var mediaFiles = [];
     var fontFiles = [];
     var fontXmlFiles = [];
+    var imageFiles = [];
     var totalUncompressed = 0;
 
     var FONT_EXTS = ['ttf','otf','woff','woff2'];
+    var IMAGE_EXTS = ['png','jpg','jpeg','webp','gif','bmp'];
     var promises = [];
 
     zip.forEach(function(path, file) {
@@ -109,16 +117,19 @@ function analyzeAPK(buffer, fileName) {
             if (!langFolders[lang]) langFolders[lang] = 0;
             langFolders[lang] += size;
           }
-          var mediaExts = ['mp4','webm','avi','mkv','gif','wav','mp3','ogg','flac'];
+          var mediaExts = ['mp4','webm','avi','mkv','wav','mp3','ogg','flac'];
           if (mediaExts.includes(ext) && size > 100 * 1024) {
             mediaFiles.push({ path: path, size: size, ext: ext });
+          }
+          if (IMAGE_EXTS.includes(ext) && size > 1024) {
+            imageFiles.push({ path: path, size: size, ext: ext, buffer: data.buffer.slice(0) });
           }
         }));
       }
     });
 
     Promise.all(promises).then(function() {
-      analysisData = { folders, libArch, langFolders, mediaFiles, fontFiles, fontXmlFiles, totalUncompressed };
+      analysisData = { folders, libArch, langFolders, mediaFiles, fontFiles, fontXmlFiles, imageFiles, totalUncompressed };
       renderResults(fileName);
     });
   }).catch(function(err) {
@@ -290,6 +301,10 @@ function renderResults(fileName) {
 
   // ---- FONTS ----
   renderFonts();
+  renderFontBuilder();
+
+  // ---- IMAGE SCANNER ----
+  renderImageScanner();
 
   // ---- GUIDE ----
   renderGuide();
@@ -409,6 +424,369 @@ function loadFontPreview(fontFile, previewId) {
     if (el) el.innerHTML = '<span style="color:#555;font-size:12px">Trình duyệt không hỗ trợ preview font này</span>';
   }
 }
+
+// ============================================================
+//  FONT BUILDER
+// ============================================================
+var GOOGLE_FONTS = [
+  { name: 'Roboto',            cat: 'Sans-serif' },
+  { name: 'Open Sans',         cat: 'Sans-serif' },
+  { name: 'Lato',              cat: 'Sans-serif' },
+  { name: 'Montserrat',        cat: 'Sans-serif' },
+  { name: 'Poppins',           cat: 'Sans-serif' },
+  { name: 'Nunito',            cat: 'Rounded'    },
+  { name: 'Quicksand',         cat: 'Rounded'    },
+  { name: 'Comfortaa',         cat: 'Rounded'    },
+  { name: 'Ubuntu',            cat: 'Sans-serif' },
+  { name: 'Josefin Sans',      cat: 'Sans-serif' },
+  { name: 'Raleway',           cat: 'Elegant'    },
+  { name: 'Oswald',            cat: 'Condensed'  },
+  { name: 'Bebas Neue',        cat: 'Display'    },
+  { name: 'Anton',             cat: 'Display'    },
+  { name: 'Righteous',         cat: 'Display'    },
+  { name: 'Bangers',           cat: 'Comic'      },
+  { name: 'Merriweather',      cat: 'Serif'      },
+  { name: 'Playfair Display',  cat: 'Serif'      },
+  { name: 'Lobster',           cat: 'Script'     },
+  { name: 'Pacifico',          cat: 'Script'     },
+  { name: 'Dancing Script',    cat: 'Handwriting'},
+  { name: 'Permanent Marker',  cat: 'Handwriting'},
+  { name: 'Caveat',            cat: 'Handwriting'},
+  { name: 'Satisfy',           cat: 'Handwriting'},
+];
+
+var fontSelections = {};   // { fontFilePath: googleFontName }
+var activeFontTarget = null; // which font file row is being targeted
+
+function renderFontBuilder() {
+  var d = analysisData;
+  var section = document.getElementById('font-builder-section');
+  if (!d.fontFiles || d.fontFiles.length === 0) {
+    section.classList.add('hidden');
+    return;
+  }
+  section.classList.remove('hidden');
+
+  // Load Google Fonts CSS for preview
+  var families = GOOGLE_FONTS.map(function(f) { return f.name.replace(/ /g, '+') + ':wght@400'; }).join('&family=');
+  if (!document.getElementById('gfonts-link')) {
+    var link = document.createElement('link');
+    link.id = 'gfonts-link';
+    link.rel = 'stylesheet';
+    link.href = 'https://fonts.googleapis.com/css2?family=' + families + '&display=swap';
+    document.head.appendChild(link);
+  }
+
+  renderFontMappings();
+  renderFontGallery();
+  updateBuildBar();
+}
+
+function renderFontMappings() {
+  var d = analysisData;
+  var el = document.getElementById('font-mappings');
+  var html = '';
+  d.fontFiles.forEach(function(f) {
+    var fname = f.path.split('/').pop();
+    var chosen = fontSelections[f.path];
+    var isActive = activeFontTarget === f.path;
+    html += '<div class="font-map-row" onclick="setActiveFontTarget(\'' + f.path.replace(/'/g, "\\'") + '\')">';
+    html += '<div class="fmap-orig">' + fname + '<span>' + f.path + '</span></div>';
+    html += '<div class="fmap-arrow">→</div>';
+    html += '<div class="fmap-selected ' + (chosen ? 'chosen' : '') + ' ' + (isActive ? 'active-target' : '') + '">';
+    if (chosen) {
+      html += '<span style="font-family:\'' + chosen + '\',sans-serif;font-size:16px">' + chosen + '</span>';
+    } else if (isActive) {
+      html += '← Chọn font bên dưới';
+    } else {
+      html += 'Bấm để chọn font thay thế';
+    }
+    html += '</div></div>';
+  });
+  el.innerHTML = html;
+}
+
+function setActiveFontTarget(path) {
+  activeFontTarget = path;
+  renderFontMappings();
+}
+
+function renderFontGallery() {
+  var el = document.getElementById('font-gallery');
+  var html = '';
+  GOOGLE_FONTS.forEach(function(f) {
+    var isSelected = activeFontTarget && fontSelections[activeFontTarget] === f.name;
+    html += '<div class="gallery-font-card ' + (isSelected ? 'selected' : '') + '" onclick="selectFont(\'' + f.name.replace(/'/g, "\\'") + '\')">';
+    html += '<div class="gfc-preview" style="font-family:\'' + f.name + '\',sans-serif">Aa Bb 123</div>';
+    html += '<div class="gfc-name">' + f.name + '</div>';
+    html += '<div class="gfc-cat">' + f.cat + '</div>';
+    html += '</div>';
+  });
+  el.innerHTML = html;
+}
+
+function selectFont(fontName) {
+  if (!activeFontTarget) {
+    // Auto-select first unmapped font
+    var d = analysisData;
+    if (d.fontFiles.length > 0) {
+      activeFontTarget = d.fontFiles[0].path;
+    } else return;
+  }
+  fontSelections[activeFontTarget] = fontName;
+  // Auto-advance to next unmapped font
+  var d = analysisData;
+  var paths = d.fontFiles.map(function(f) { return f.path; });
+  var idx = paths.indexOf(activeFontTarget);
+  var nextUnmapped = null;
+  for (var i = idx + 1; i < paths.length; i++) {
+    if (!fontSelections[paths[i]]) { nextUnmapped = paths[i]; break; }
+  }
+  if (!nextUnmapped) {
+    for (var i = 0; i < idx; i++) {
+      if (!fontSelections[paths[i]]) { nextUnmapped = paths[i]; break; }
+    }
+  }
+  activeFontTarget = nextUnmapped || activeFontTarget;
+  renderFontMappings();
+  renderFontGallery();
+  updateBuildBar();
+}
+
+function updateBuildBar() {
+  var d = analysisData;
+  var total = d.fontFiles.length;
+  var mapped = Object.keys(fontSelections).length;
+  var infoEl = document.getElementById('build-info');
+  var btnEl  = document.getElementById('build-btn');
+  if (mapped === 0) {
+    infoEl.textContent = 'Chưa chọn font nào — bấm vào 1 dòng rồi chọn font';
+    btnEl.disabled = true;
+  } else {
+    infoEl.textContent = 'Đã chọn ' + mapped + '/' + total + ' font';
+    btnEl.disabled = false;
+  }
+}
+
+function buildFontZip() {
+  var btn = document.getElementById('build-btn');
+  btn.textContent = '⏳ Đang tải font...';
+  btn.disabled = true;
+
+  var d = analysisData;
+  var promises = [];
+  var filesToZip = [];
+
+  d.fontFiles.forEach(function(f) {
+    var selected = fontSelections[f.path];
+    if (!selected) return;
+    var fname = f.path.split('/').pop();
+    var origExt = f.ext;
+
+    var cssUrl = 'https://fonts.googleapis.com/css2?family=' + encodeURIComponent(selected) + ':wght@400;700&display=swap';
+    var p = fetch(cssUrl)
+      .then(function(r) { return r.text(); })
+      .then(function(css) {
+        var match = css.match(/src:\s*url\(([^)]+)\)\s*format\(['"]?([^'")\s]+)/);
+        if (!match) throw new Error('Không tìm thấy URL font trong CSS');
+        var fontUrl = match[1];
+        var fmt = match[2]; // woff2, truetype, etc.
+        return fetch(fontUrl).then(function(r) { return r.arrayBuffer(); }).then(function(buf) {
+          // Keep original extension for MT Manager compatibility
+          var newExt = (fmt === 'truetype' || fmt === 'opentype') ? (fmt === 'opentype' ? 'otf' : 'ttf') : 'woff2';
+          var outName = fname.replace(/\.[^.]+$/, '.' + newExt);
+          filesToZip.push({ name: outName, originalPath: f.path, buf: buf, selected: selected });
+        });
+      });
+    promises.push(p);
+  });
+
+  Promise.all(promises).then(function() {
+    var zip = new JSZip();
+    var readme = '# Font thay thế - APK Lite Helper\n\n';
+    readme += 'Cách dùng:\n';
+    readme += '1. Mở APK trong MT Manager\n';
+    readme += '2. Tìm đúng file font cần thay trong APK\n';
+    readme += '3. Giữ tay → Replace → chọn file từ ZIP này\n';
+    readme += '4. Save → Sign APK\n\n';
+    readme += 'Danh sách:\n';
+    filesToZip.forEach(function(item) {
+      zip.file(item.name, item.buf);
+      readme += '- ' + item.name + ' (thay cho ' + item.originalPath + ') — Font: ' + item.selected + '\n';
+    });
+    zip.file('README.txt', readme);
+    zip.generateAsync({ type: 'blob' }).then(function(blob) {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'fonts_replacement.zip';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      btn.textContent = '✅ Đã tải về!';
+      setTimeout(function() {
+        btn.textContent = '📦 Tải ZIP thay thế';
+        btn.disabled = false;
+      }, 2500);
+    });
+  }).catch(function(err) {
+    btn.textContent = '❌ Lỗi: ' + err.message;
+    setTimeout(function() {
+      btn.textContent = '📦 Tải ZIP thay thế';
+      btn.disabled = false;
+    }, 3000);
+  });
+}
+
+// ============================================================
+//  IMAGE SCANNER
+// ============================================================
+var IMG_PAGE_SIZE = 40;
+var imgCurrentFilter = 'all';
+var imgCurrentPage = 1;
+var imgBlobUrls = {};
+
+function categorizeImage(path, size) {
+  var p = path.toLowerCase();
+  var name = p.split('/').pop();
+  if (p.startsWith('res/mipmap')) return 'icon';
+  if (name.includes('splash') || name.includes('launch')) return 'splash';
+  if (name.includes('bg') || name.includes('background') || name.includes('banner') || name.includes('wallpaper')) return 'bg';
+  if (p.startsWith('assets/')) return 'asset';
+  if (size > 60 * 1024) return 'bg';
+  return 'draw';
+}
+
+function catLabel(cat) {
+  return { icon: '🚀 Icon App', bg: '🖼️ Background', splash: '✨ Splash', asset: '📁 Asset', draw: '🎨 Drawable' }[cat] || cat;
+}
+function catClass(cat) {
+  return { icon: 'cat-icon', bg: 'cat-bg', splash: 'cat-splash', asset: 'cat-asset', draw: 'cat-draw' }[cat] || '';
+}
+
+function renderImageScanner() {
+  var d = analysisData;
+  var el = document.getElementById('image-scanner-section');
+
+  if (!d.imageFiles || d.imageFiles.length === 0) {
+    el.innerHTML = '<div class="no-action">ℹ️ Không tìm thấy file ảnh nào (>1KB) trong APK này.</div>';
+    return;
+  }
+
+  // Categorize all images
+  d.imageFiles.forEach(function(img) {
+    if (!img.cat) img.cat = categorizeImage(img.path, img.size);
+  });
+
+  imgCurrentFilter = 'all';
+  imgCurrentPage = 1;
+  renderImageGrid(el);
+}
+
+function renderImageGrid(el) {
+  var d = analysisData;
+  var cats = { all: 0, icon: 0, bg: 0, splash: 0, asset: 0, draw: 0 };
+  d.imageFiles.forEach(function(img) { cats.all++; cats[img.cat] = (cats[img.cat] || 0) + 1; });
+
+  var filtered = d.imageFiles.filter(function(img) {
+    return imgCurrentFilter === 'all' || img.cat === imgCurrentFilter;
+  });
+  // Sort: larger files first
+  filtered.sort(function(a, b) { return b.size - a.size; });
+
+  var totalSize = d.imageFiles.reduce(function(s, i) { return s + i.size; }, 0);
+
+  var html = '';
+  // Summary
+  html += '<div class="img-summary">';
+  html += '<span>📁 Tổng: <b>' + d.imageFiles.length + ' ảnh</b></span>';
+  html += '<span>💾 <b>' + fmtSize(totalSize) + '</b></span>';
+  html += '<span>🚀 Icon: <b>' + (cats.icon||0) + '</b></span>';
+  html += '<span>🖼️ Background: <b>' + (cats.bg||0) + '</b></span>';
+  html += '<span>✨ Splash: <b>' + (cats.splash||0) + '</b></span>';
+  html += '</div>';
+
+  // Filter bar
+  html += '<div class="img-filter-bar">';
+  [['all','Tất cả'],['bg','Background 🖼️'],['splash','Splash ✨'],['icon','Icon 🚀'],['asset','Assets 📁'],['draw','Drawable 🎨']].forEach(function(item) {
+    var active = imgCurrentFilter === item[0] ? 'active' : '';
+    html += '<button class="img-filter-btn ' + active + '" onclick="setImgFilter(\'' + item[0] + '\')">' + item[1] + ' (' + (cats[item[0]]||0) + ')</button>';
+  });
+  html += '</div>';
+
+  // Grid
+  var paged = filtered.slice(0, imgCurrentPage * IMG_PAGE_SIZE);
+  html += '<div class="img-grid" id="img-grid-inner">';
+  paged.forEach(function(img, idx) {
+    var fname = img.path.split('/').pop();
+    var blobId = 'imgblob-' + idx + '-' + img.path.hashCode();
+    html += '<div class="img-card">';
+    html += '<div class="img-thumb-placeholder" id="ph-' + blobId + '">🖼️</div>';
+    html += '<div class="img-info">';
+    html += '<div class="img-name">' + fname + '</div>';
+    html += '<div class="img-path">' + img.path + '</div>';
+    html += '<div class="img-meta">';
+    html += '<span class="img-badge ' + catClass(img.cat) + '">' + catLabel(img.cat) + '</span>';
+    html += '<span class="img-badge size-badge">' + fmtSize(img.size) + '</span>';
+    html += '</div></div>';
+    html += '<div class="img-guide">' + img.path + '</div>';
+    html += '</div>';
+  });
+  html += '</div>';
+
+  if (filtered.length > paged.length) {
+    html += '<button class="img-load-more" onclick="loadMoreImages()">Xem thêm (' + (filtered.length - paged.length) + ' ảnh)</button>';
+  }
+
+  el.innerHTML = html;
+
+  // Load image previews
+  setTimeout(function() {
+    paged.forEach(function(img, idx) {
+      var blobId = 'imgblob-' + idx + '-' + img.path.hashCode();
+      loadImgPreview(img, blobId);
+    });
+  }, 50);
+}
+
+function loadImgPreview(img, blobId) {
+  var ph = document.getElementById('ph-' + blobId);
+  if (!ph || !img.buffer) return;
+  try {
+    var mimeMap = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp' };
+    var mime = mimeMap[img.ext] || 'image/png';
+    var blob = new Blob([img.buffer], { type: mime });
+    var url = URL.createObjectURL(blob);
+    imgBlobUrls[blobId] = url;
+    var imgEl = document.createElement('img');
+    imgEl.className = 'img-thumb';
+    imgEl.src = url;
+    imgEl.alt = '';
+    imgEl.onerror = function() { ph.textContent = '❌'; };
+    ph.replaceWith(imgEl);
+  } catch(e) { if (ph) ph.textContent = '⚠️'; }
+}
+
+function setImgFilter(filter) {
+  imgCurrentFilter = filter;
+  imgCurrentPage = 1;
+  var el = document.getElementById('image-scanner-section');
+  renderImageGrid(el);
+}
+
+function loadMoreImages() {
+  imgCurrentPage++;
+  var el = document.getElementById('image-scanner-section');
+  renderImageGrid(el);
+}
+
+// Simple hash for string
+String.prototype.hashCode = function() {
+  var h = 0;
+  for (var i = 0; i < Math.min(this.length, 32); i++) {
+    h = (h * 31 + this.charCodeAt(i)) & 0xffff;
+  }
+  return h;
+};
 
 function renderGuide() {
   var d = analysisData;
